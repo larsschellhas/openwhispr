@@ -1624,14 +1624,18 @@ async function startApp() {
     dictationAgentProvider: process.env.DICTATION_AGENT_PROVIDER,
     dictationAgentModel: process.env.LOCAL_DICTATION_AGENT_MODEL,
   });
-  if (prewarmModel) {
+  const keepLocalModelLoaded = process.env.KEEP_LOCAL_MODEL_LOADED === "true";
+  if (keepLocalModelLoaded) {
     const modelManager = require("./src/helpers/modelManagerBridge").default;
-    modelManager.prewarmServer(prewarmModel).catch((err) => {
-      debugLogger.debug("llama-server pre-warm error (non-fatal)", {
-        model: prewarmModel,
-        error: err.message,
+    modelManager.serverManager.setKeepResident(true);
+    if (prewarmModel) {
+      modelManager.prewarmServer(prewarmModel).catch((err) => {
+        debugLogger.debug("llama-server pre-warm error (non-fatal)", {
+          model: prewarmModel,
+          error: err.message,
+        });
       });
-    });
+    }
   }
 
   // Auto-download diarization models if binary is available

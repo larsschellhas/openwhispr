@@ -7461,7 +7461,10 @@ class IPCHandlers {
 
       // No workspace policy governs this, so it applies before the policy settles.
       const modelManager = require("./modelManagerBridge").default;
-      modelManager.serverManager.setKeepResident(prefs.keepLocalModelLoaded === true);
+      const keepLocalModelLoaded = prefs.keepLocalModelLoaded === true;
+      modelManager.serverManager.setKeepResident(keepLocalModelLoaded);
+      if (keepLocalModelLoaded) setVars.KEEP_LOCAL_MODEL_LOADED = "true";
+      else clearVars.push("KEEP_LOCAL_MODEL_LOADED");
       this.whisperManager?.serverManager?.setUnloadWhenIdle?.(
         prefs.unloadTranscriptionModelWhenIdle === true
       );

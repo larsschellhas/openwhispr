@@ -97,6 +97,8 @@ test.before(() => {
   target = { signedIn: false, envKeys: [] };
   target._syncStartupEnv = (setVars, clearVars) => {
     target.envKeys = [...Object.keys(setVars), ...clearVars];
+    target.envSet = setVars;
+    target.envCleared = clearVars;
   };
   target._hasActiveAccountScope = () => target.signedIn;
   Ctor.prototype.setupHandlers.call(
@@ -170,9 +172,11 @@ test("signed out, the policy never loads, so an unresolved policy does not block
 test("Keep model loaded applies before the workspace policy settles", async () => {
   await sync({ loaded: MODEL, signedIn: true, policySettled: false, keepLocalModelLoaded: true });
   assert.equal(modelManager.serverManager.keepResident, true);
+  assert.equal(target.envSet.KEEP_LOCAL_MODEL_LOADED, "true");
 
   await sync({ loaded: MODEL, signedIn: true, policySettled: false });
   assert.equal(modelManager.serverManager.keepResident, false, "missing means off");
+  assert.ok(target.envCleared.includes("KEEP_LOCAL_MODEL_LOADED"));
 });
 
 test("Unload transcription model when idle reaches the whisper-server", async (t) => {

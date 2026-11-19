@@ -9,6 +9,27 @@ const {
 } = require("../../src/helpers/localModelPolicyGate");
 const { managedPolicy } = require("./harness/policyFixtures");
 
+test("only a Linux Vulkan child can use NVIDIA when the desktop hides its driver", (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  const previous = process.env.VK_LOADER_DRIVERS_DISABLE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.VK_LOADER_DRIVERS_DISABLE;
+    else process.env.VK_LOADER_DRIVERS_DISABLE = previous;
+  });
+  process.env.VK_LOADER_DRIVERS_DISABLE = "nvidia_icd.json,intel_icd.json";
+  const manager = new LlamaServerManager();
+
+  const vulkanEnv = manager._buildEnv("/bin/llama-server-vulkan", "vulkan");
+  const cpuEnv = manager._buildEnv("/bin/llama-server-cpu", "cpu");
+
+  assert.equal(vulkanEnv.VK_LOADER_DRIVERS_DISABLE, "intel_icd.json");
+  assert.equal(vulkanEnv.VK_LOADER_DRIVERS_SELECT, "nvidia_icd.json");
+  assert.equal(cpuEnv.VK_LOADER_DRIVERS_DISABLE, "nvidia_icd.json,intel_icd.json");
+  assert.equal(process.env.VK_LOADER_DRIVERS_DISABLE, "nvidia_icd.json,intel_icd.json");
+});
+
 // A manager whose spawn is stubbed at the _doStart boundary, recording the
 // options each start was asked for.
 function makeManager() {

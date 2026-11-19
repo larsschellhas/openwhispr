@@ -523,7 +523,7 @@ class LlamaServerManager {
         await this._startWithBinary(
           rung.binary,
           rung.args,
-          this._buildEnv(rung.binary),
+          this._buildEnv(rung.binary, rung.backend),
           rung.timeout
         );
         this.activeBackend = rung.backend;
@@ -548,7 +548,7 @@ class LlamaServerManager {
     throw lastError || new Error("No CPU llama-server binary available");
   }
 
-  _buildEnv(binaryPath) {
+  _buildEnv(binaryPath, backend) {
     const binDir = path.dirname(binaryPath);
     const env = { ...process.env };
 
@@ -558,6 +558,20 @@ class LlamaServerManager {
       env.LD_LIBRARY_PATH = binDir + (env.LD_LIBRARY_PATH ? `:${env.LD_LIBRARY_PATH}` : "");
     } else if (process.platform === "win32") {
       env.PATH = binDir + (env.PATH ? `;${env.PATH}` : "");
+    }
+
+    // Hybrid NVIDIA sessions can hide the dGPU from Vulkan so desktop apps
+    // leave it idle. Opt in only for this Vulkan server and keep Intel out of
+    // its device list, including when the NVIDIA driver cannot start.
+    if (process.platform === "linux" && backend === "vulkan") {
+      const disabledDrivers = env.VK_LOADER_DRIVERS_DISABLE?.split(",") ?? [];
+      const nvidiaDriver = "nvidia_icd.json";
+      if (disabledDrivers.includes(nvidiaDriver)) {
+        const otherDrivers = disabledDrivers.filter((driver) => driver !== nvidiaDriver);
+        if (otherDrivers.length) env.VK_LOADER_DRIVERS_DISABLE = otherDrivers.join(",");
+        else delete env.VK_LOADER_DRIVERS_DISABLE;
+        env.VK_LOADER_DRIVERS_SELECT = nvidiaDriver;
+      }
     }
 
     // Select GPU by UUID + PCI_BUS_ID order so the device is unambiguous. See #531.
