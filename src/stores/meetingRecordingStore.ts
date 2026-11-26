@@ -474,6 +474,10 @@ let systemStream: MediaStream | null = null;
 let isRecordingFlag = false;
 let isStartingFlag = false;
 let activeRecordingSessionId: string | null = null;
+// The session a stop is ending. Main decodes what it still has buffered and sends
+// those lines before it answers, so this session's segment events stay live.
+let stoppingSessionId: string | null = null;
+let segmentListenerCleanup: (() => void) | null = null;
 const meetingRecordingStartCoordinator = createMeetingRecordingStartCoordinator();
 // Why the first stop cancelled a start still in progress, for its teardown.
 let startCancelReason: MeetingStopReason | null = null;
@@ -824,6 +828,17 @@ async function releaseSystemAudioCapture(): Promise<void> {
   systemContext = null;
 }
 
+// A stopping session still delivers what its capture worklets flush.
+function isCapturingSession(sessionId: string): boolean {
+  if (stoppingSessionId === sessionId) return true;
+  return isRecordingFlag && activeRecordingSessionId === sessionId;
+}
+
+function releaseSegmentListener(): void {
+  segmentListenerCleanup?.();
+  segmentListenerCleanup = null;
+}
+
 async function cleanup(): Promise<void> {
   micRecovery?.stop();
   micRecovery = null;
@@ -850,6 +865,8 @@ async function cleanup(): Promise<void> {
 
   ipcCleanups.forEach((fn) => fn());
   ipcCleanups = [];
+  // A stop releases it once main has sent its last lines.
+  if (stoppingSessionId === null) releaseSegmentListener();
   // A debounced config push firing after stop would repopulate the session
   // config main just cleared, leaking this session's count into the next one.
   if (pushConfigTimeout) {
@@ -1240,7 +1257,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
             stream: micResult,
             context: ctx,
             onChunk: (chunk) => {
-              if (!isRecordingFlag || activeRecordingSessionId !== sessionId) return;
+              if (!isCapturingSession(sessionId)) return;
               if (socketReady) {
                 window.electronAPI?.meetingTranscriptionSend?.(chunk, "mic");
                 return;
@@ -1400,7 +1417,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
 
       const segmentCleanup = window.electronAPI?.onMeetingTranscriptionSegment?.(
         (data: MeetingSegmentEvent) => {
-          if (activeRecordingSessionId !== sessionId) return;
+          if (activeRecordingSessionId !== sessionId && stoppingSessionId !== sessionId) return;
           const current = useMeetingRecordingStore.getState();
           const reduction = reduceMeetingSegmentEvent(
             {
@@ -1488,7 +1505,8 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
           }
         }
       );
-      if (segmentCleanup) ipcCleanups.push(segmentCleanup);
+      releaseSegmentListener();
+      segmentListenerCleanup = segmentCleanup ?? null;
 
       const speakerCleanup = window.electronAPI?.onMeetingSpeakerIdentified?.((data) => {
         if (activeRecordingSessionId !== sessionId) return;
@@ -1680,7 +1698,7 @@ export async function startRecording(args: StartRecordingArgs): Promise<StartRec
           stream,
           context: ctx,
           onChunk: (chunk) => {
-            if (!isRecordingFlag || activeRecordingSessionId !== sessionId) return;
+            if (!isCapturingSession(sessionId)) return;
             if (socketReady) {
               window.electronAPI?.meetingTranscriptionSend?.(chunk, "system");
               return;
@@ -1940,8 +1958,9 @@ export async function stopRecording(
     // that view is unmounted, and any view-scoped saver dies with it. (Delayed
     // diarization results are persisted by the module-level listener below.)
     const { recordingNoteId, segments: finalSegments } = useMeetingRecordingStore.getState();
-    const hasNewSegments = finalSegments.length > sessionSeedLength;
     let stopTranscript = "";
+    // The segments once main has answered, including the lines it sent during the stop.
+    let settledSegments = finalSegments;
     const persistTranscript = async (transcript: string) => {
       if (recordingNoteId == null) return;
       try {
@@ -1957,6 +1976,7 @@ export async function stopRecording(
 
     const diarizationSessionId = await persistFinalTranscriptAroundStop({
       segments: finalSegments,
+      settledSegments: () => settledSegments,
       seedLength: sessionSeedLength,
       serializeSegments: serializeTranscriptSegments,
       persist: persistTranscript,
@@ -1975,6 +1995,7 @@ export async function stopRecording(
           recorderName: sessionRecorderName,
         };
         stoppingSeed = seed;
+        stoppingSessionId = sessionId;
         await cleanup();
 
         let stoppedDiarizationSessionId: string | null = null;
@@ -1983,6 +2004,7 @@ export async function stopRecording(
             sessionId ?? undefined,
             reason
           );
+          settledSegments = useMeetingRecordingStore.getState().segments;
           if (result?.diarizationSessionId) {
             stoppedDiarizationSessionId = result.diarizationSessionId;
             seedLengthByDiarizationSession.set(stoppedDiarizationSessionId, seed);
@@ -1991,7 +2013,7 @@ export async function stopRecording(
             });
           }
           if (result?.success && result.transcript) {
-            if (hasNewSegments) {
+            if (settledSegments.length > sessionSeedLength) {
               useMeetingRecordingStore.setState({ transcript: result.transcript });
             } else {
               stopTranscript = result.transcript;
@@ -2018,6 +2040,8 @@ export async function stopRecording(
           );
         } finally {
           stoppingSeed = null;
+          stoppingSessionId = null;
+          releaseSegmentListener();
         }
         return stoppedDiarizationSessionId;
       },
