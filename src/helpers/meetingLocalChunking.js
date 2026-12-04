@@ -104,18 +104,51 @@ function findLocalChunkCut(pcm, { source = "system", final = false } = {}) {
   return (bestEnd - Math.floor(PAUSE_FRAMES / 2)) * FRAME_BYTES;
 }
 
+// Takes the next chunk off a source's buffered entries (`{ buffer, startAt }`),
+// where findLocalChunkCut puts it. What stays buffered keeps its capture times.
+function takeLocalChunk(entries, { source = "system", final = false } = {}) {
+  const buffers = entries.map((entry) => entry.buffer);
+  const buffered = buffers.length === 1 ? buffers[0] : Buffer.concat(buffers);
+  const cut = findLocalChunkCut(buffered, { source, final });
+  // A final pass leaves nothing behind, not even a stray odd byte.
+  if (cut == null) return { entries: [], rest: final ? [] : entries };
+
+  const taken = [];
+  const rest = [];
+  let remaining = cut;
+  for (const { buffer, startAt } of entries) {
+    const bytes = Math.min(remaining, buffer.length);
+    remaining -= bytes;
+    if (bytes > 0) taken.push({ buffer: buffer.subarray(0, bytes), startAt });
+    if (bytes < buffer.length) {
+      rest.push({ buffer: buffer.subarray(bytes), startAt: startAt + bytesToMs(bytes) });
+    }
+  }
+  return { entries: taken, rest };
+}
+
 // Rows for one decoded chunk. whisper.cpp's segments (seconds from the chunk
 // start) each start at their own capture time; a result without them, as from
 // sherpa models or an older LAN server, stays one row at the chunk start.
-function toLocalMeetingSegments(result, chunkStartedAt, chunkDurationMs) {
+function toLocalMeetingSegments(result, chunkStartedAt, chunkDurationMs, speech = {}) {
   const text = typeof result?.text === "string" ? result.text.trim() : "";
   const segments = Array.isArray(result?.segments)
     ? result.segments.filter((segment) => segment?.text?.trim())
     : [];
   if (segments.length === 0) {
+    if (!text) return [];
+    if (Number.isFinite(speech.speechStartAt)) {
+      return [
+        {
+          text,
+          timestamp: Math.round(speech.speechStartAt),
+          endTimestamp: Math.round(speech.speechEndAt),
+        },
+      ];
+    }
     // The chunk start is where its audio begins, not where speech begins, so
     // diarization keeps the window up to the next row for it.
-    return text ? [{ text, timestamp: chunkStartedAt, timestampIsSpeechStart: false }] : [];
+    return [{ text, timestamp: chunkStartedAt, timestampIsSpeechStart: false }];
   }
   const clamp = (offsetMs) => Math.min(Math.max(0, offsetMs), Math.max(0, chunkDurationMs));
   return segments.map((segment) => {
@@ -138,5 +171,6 @@ module.exports = {
   LOCAL_CHUNK_MAX_MS,
   bytesToMs,
   findLocalChunkCut,
+  takeLocalChunk,
   toLocalMeetingSegments,
 };

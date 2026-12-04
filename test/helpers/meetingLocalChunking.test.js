@@ -140,3 +140,18 @@ test("a result without segments stays one row at the chunk start", () => {
   ]);
   assert.deepEqual(toLocalMeetingSegments({ text: "  " }, 5000, 4000), []);
 });
+
+test("what stays buffered after a cut keeps its capture time", () => {
+  const { takeLocalChunk } = require("../../src/helpers/meetingLocalChunking");
+  // 1 s entries of steady sound: no pause, so the cut falls inside an entry.
+  const entries = Array.from({ length: 25 }, (_, i) => ({
+    buffer: Buffer.alloc(48000, 0x20),
+    startAt: 1000 * i,
+  }));
+  const { entries: taken, rest } = takeLocalChunk(entries, { source: "system" });
+  const bytes = (list) => list.reduce((sum, entry) => sum + entry.buffer.length, 0);
+
+  assert.equal(bytes(taken) + bytes(rest), 25 * 48000);
+  assert.ok(bytes(taken) > 0 && bytes(taken) <= 20 * 48000);
+  assert.equal(rest[0].startAt, bytes(taken) / 48);
+});

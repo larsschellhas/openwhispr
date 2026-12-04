@@ -34,10 +34,11 @@ function defaultDevicePolicy() {
       allowedModes: [...MODES],
       allowedByokProviders: [
         ...registryData.cloudProviders.map((provider) => provider.id),
+        "assemblyai",
         "openrouter",
         "custom",
       ],
-      allowedEnterpriseProviders: ["bedrock", "azure", "vertex"],
+      allowedEnterpriseProviders: ["bedrock", "azure", "vertex", "anthropic"],
     },
     features: {
       agentEnabled: true,
