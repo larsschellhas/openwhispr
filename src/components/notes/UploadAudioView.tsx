@@ -49,7 +49,6 @@ import {
 } from "./shared";
 import { useAuth } from "../../hooks/useAuth";
 import { useUsage } from "../../hooks/useUsage";
-import { useSettings } from "../../hooks/useSettings";
 import { requestSignIn } from "../../utils/requestSignIn";
 import { describeProviderError } from "../../utils/describeProviderError";
 import {
@@ -303,7 +302,24 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   // entitlement should not block a payer's upload.
   const isProUser = usage?.hasPaidAccessOptimistic ?? false;
 
-  const apiKeys = useSettings();
+  const apiKeys = useSettingsStore(
+    useShallow((settings) => ({
+      openaiApiKey: settings.openaiApiKey,
+      groqApiKey: settings.groqApiKey,
+      xaiApiKey: settings.xaiApiKey,
+      mistralApiKey: settings.mistralApiKey,
+      sarvamApiKey: settings.sarvamApiKey,
+      geminiApiKey: settings.geminiApiKey,
+      tinfoilApiKey: settings.tinfoilApiKey,
+      deepgramApiKey: settings.deepgramApiKey,
+      assemblyaiApiKey: settings.assemblyaiApiKey,
+      elevenlabsApiKey: settings.elevenlabsApiKey,
+      cohereApiKey: settings.cohereApiKey,
+      openrouterApiKey: settings.openrouterApiKey,
+      zoomScribeApiKey: settings.zoomScribeApiKey,
+      customTranscriptionApiKey: settings.customTranscriptionApiKey,
+    }))
+  );
   const {
     openaiApiKey,
     groqApiKey,
@@ -315,7 +331,9 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     deepgramApiKey,
     assemblyaiApiKey,
     elevenlabsApiKey,
+    cohereApiKey,
     openrouterApiKey,
+    zoomScribeApiKey,
     customTranscriptionApiKey,
   } = apiKeys;
   const policyState = usePolicySnapshot();
@@ -400,7 +418,8 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
 
   // Mode-aware file size validation
   // Local: no limits at all
-  // BYOK: 25 MB hard max regardless of plan (14 MB for Gemini's inline cap)
+  // BYOK: 25 MB hard max regardless of plan (14 MB for Gemini's inline cap;
+  // Zoom Scribe re-encodes over-cap files in the main process instead)
   // Cloud free: 25 MB max (upgrade to Pro for more)
   // Cloud pro: 500 MB max
   const byokMaxFileSize = byokFileSizeLimit(cloudTranscriptionProvider);
@@ -526,7 +545,9 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
                 deepgramApiKey,
                 assemblyaiApiKey,
                 elevenlabsApiKey,
+                cohereApiKey,
                 openrouterApiKey,
+                zoomScribeApiKey,
                 customTranscriptionApiKey,
               })
             );
@@ -585,7 +606,9 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     deepgramApiKey,
     assemblyaiApiKey,
     elevenlabsApiKey,
+    cohereApiKey,
     openrouterApiKey,
+    zoomScribeApiKey,
     customTranscriptionApiKey,
     cortiClientId,
     cortiClientSecret,

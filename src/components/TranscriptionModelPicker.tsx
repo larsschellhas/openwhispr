@@ -14,6 +14,7 @@ import { Toggle } from "./ui/toggle";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
 import { ProviderTabs } from "./ui/ProviderTabs";
 import ModelCardList from "./ui/ModelCardList";
+import { ZoomScribeLanguageSelect } from "./ui/ZoomScribeLanguageSelect";
 import { DownloadProgressBar } from "./ui/DownloadProgressBar";
 import { ConfirmDialog } from "./ui/dialog";
 import { useDialogs } from "../hooks/useDialogs";
@@ -86,6 +87,7 @@ import { getCachedPlatform } from "../utils/platform";
 import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
 import logger from "../utils/logger";
+import { isZoomScribeSingleLanguageModel } from "../helpers/zoomScribeProtocol.js";
 import type { LocalTranscriptionProvider, ParakeetCheckResult } from "../types/electron";
 
 interface LocalModel {
@@ -321,7 +323,9 @@ const CLOUD_PROVIDER_TABS = [
   { id: "deepgram", name: "Deepgram" },
   { id: "assemblyai", name: "AssemblyAI" },
   { id: "elevenlabs", name: "ElevenLabs" },
+  { id: "cohere", name: "Cohere" },
   { id: "openrouter", name: "OpenRouter" },
+  { id: "zoom", name: "Zoom Scribe" },
   { id: "custom", name: "Custom" },
 ];
 
@@ -358,7 +362,9 @@ interface ProviderCredentialField {
     | "deepgramApiKey"
     | "assemblyaiApiKey"
     | "elevenlabsApiKey"
-    | "openrouterApiKey";
+    | "cohereApiKey"
+    | "openrouterApiKey"
+    | "zoomScribeApiKey";
   input: "secret" | "text" | "select";
   labelKey?: string;
   placeholder?: string;
@@ -431,9 +437,17 @@ const PROVIDER_CREDENTIALS: Record<
     consoleUrl: "https://elevenlabs.io/app/settings/api-keys",
     fields: [{ key: "elevenlabsApiKey", input: "secret" }],
   },
+  cohere: {
+    consoleUrl: "https://dashboard.cohere.com/api-keys",
+    fields: [{ key: "cohereApiKey", input: "secret" }],
+  },
   openrouter: {
     consoleUrl: "https://openrouter.ai/keys",
     fields: [{ key: "openrouterApiKey", input: "secret" }],
+  },
+  zoom: {
+    consoleUrl: "https://zoom.ai/",
+    fields: [{ key: "zoomScribeApiKey", input: "secret" }],
   },
 };
 
@@ -589,11 +603,15 @@ export default function TranscriptionModelPicker({
   const deepgramApiKey = useSettingsStore((s) => s.deepgramApiKey);
   const setDeepgramApiKey = useSettingsStore((s) => s.setDeepgramApiKey);
   const assemblyaiApiKey = useSettingsStore((s) => s.assemblyaiApiKey);
+  const zoomScribeApiKey = useSettingsStore((s) => s.zoomScribeApiKey);
   const setAssemblyaiApiKey = useSettingsStore((s) => s.setAssemblyaiApiKey);
   const elevenlabsApiKey = useSettingsStore((s) => s.elevenlabsApiKey);
   const setElevenlabsApiKey = useSettingsStore((s) => s.setElevenlabsApiKey);
+  const cohereApiKey = useSettingsStore((s) => s.cohereApiKey);
+  const setCohereApiKey = useSettingsStore((s) => s.setCohereApiKey);
   const openrouterApiKey = useSettingsStore((s) => s.openrouterApiKey);
   const setOpenrouterApiKey = useSettingsStore((s) => s.setOpenrouterApiKey);
+  const setZoomScribeApiKey = useSettingsStore((s) => s.setZoomScribeApiKey);
   const customTranscriptionApiKey = useSettingsStore((s) => s.customTranscriptionApiKey);
   const setCustomTranscriptionApiKey = useSettingsStore((s) => s.setCustomTranscriptionApiKey);
   const isSignedIn = useSettingsStore((s) => s.isSignedIn);
@@ -1340,8 +1358,9 @@ export default function TranscriptionModelPicker({
       const organization = getASRModelOrganization(modelId);
       // The engine, not the publisher, decides the route: a streaming model published by
       // Cohere still runs on the NVIDIA/sherpa streaming path.
+      const modelType = getRegistryData().parakeetModels[modelId]?.modelType;
       const provider =
-        getRegistryData().parakeetModels[modelId]?.modelType === "cohere-transcribe"
+        modelType === "cohere-transcribe" || modelType === "cohere-transcribe-v2"
           ? "cohere"
           : "nvidia";
       setInternalLocalProvider(organization);
@@ -1414,7 +1433,9 @@ export default function TranscriptionModelPicker({
     deepgramApiKey: keyDraft.value("deepgramApiKey", deepgramApiKey),
     assemblyaiApiKey: keyDraft.value("assemblyaiApiKey", assemblyaiApiKey),
     elevenlabsApiKey: keyDraft.value("elevenlabsApiKey", elevenlabsApiKey),
+    cohereApiKey: keyDraft.value("cohereApiKey", cohereApiKey),
     openrouterApiKey: keyDraft.value("openrouterApiKey", openrouterApiKey),
+    zoomScribeApiKey: keyDraft.value("zoomScribeApiKey", zoomScribeApiKey),
   };
   const customKey = keyDraft.value("customTranscriptionApiKey", customTranscriptionApiKey);
   const credentialSetters: Record<ProviderCredentialField["key"], (value: string) => void> = {
@@ -1432,7 +1453,9 @@ export default function TranscriptionModelPicker({
     deepgramApiKey: setDeepgramApiKey,
     assemblyaiApiKey: setAssemblyaiApiKey,
     elevenlabsApiKey: setElevenlabsApiKey,
+    cohereApiKey: setCohereApiKey,
     openrouterApiKey: setOpenrouterApiKey,
+    zoomScribeApiKey: setZoomScribeApiKey,
   };
 
   const endpointHold = useFocusHold();
@@ -1541,8 +1564,22 @@ export default function TranscriptionModelPicker({
   const cloudModelOptions = useMemo(() => {
     if (!currentCloudProvider) return [];
     const providerIcon = getRemoteProviderIcon(displayedCloudProvider);
-    return currentCloudProvider.models
-      .filter((model) => modelAllowed(displayedCloudProvider, model.id))
+    const allowedModels = currentCloudProvider.models.filter((model) =>
+      modelAllowed(displayedCloudProvider, model.id)
+    );
+    const standardZoomModel =
+      allowedModels.find(
+        (model) => model.id === displayedCloudModel && isZoomScribeSingleLanguageModel(model.id)
+      )?.id ??
+      allowedModels.find((model) => model.id === "zoom-scribe-en")?.id ??
+      allowedModels.find((model) => isZoomScribeSingleLanguageModel(model.id))?.id;
+    return allowedModels
+      .filter(
+        (model) =>
+          displayedCloudProvider !== "zoom" ||
+          !isZoomScribeSingleLanguageModel(model.id) ||
+          model.id === standardZoomModel
+      )
       .map((m) => {
         // OpenRouter brokers other vendors' models, so the id's prefix
         // ("openai/…", "google/…") names the model better than OpenRouter's own
@@ -1561,7 +1598,7 @@ export default function TranscriptionModelPicker({
           legacy: m.legacy,
         };
       });
-  }, [currentCloudProvider, displayedCloudProvider, modelAllowed, t]);
+  }, [currentCloudProvider, displayedCloudProvider, displayedCloudModel, modelAllowed, t]);
 
   const progressDisplay = useMemo(() => {
     if (!effectiveLocal) return null;
@@ -1923,7 +1960,25 @@ export default function TranscriptionModelPicker({
                       selectedModel={panelModel}
                       onModelSelect={handleCloudModelSelect}
                       colorScheme="purple"
+                      truncateDescription={displayedCloudProvider === "zoom"}
+                      renderModelAccessory={(model) =>
+                        displayedCloudProvider === "zoom" &&
+                        isZoomScribeSingleLanguageModel(model.value) ? (
+                          <ZoomScribeLanguageSelect
+                            value={model.value}
+                            onValueChange={handleCloudModelSelect}
+                            isModelAllowed={(id) => modelAllowed("zoom", id)}
+                            disabled={model.policyBlocked || model.legacy}
+                          />
+                        ) : null
+                      }
                     />
+                    {displayedCloudProvider === "zoom" &&
+                      displayedCloudModel === "zoom-scribe-en-pro" && (
+                        <p className="text-xs text-muted-foreground/70">
+                          {t("transcription.zoom.premiumNote")}
+                        </p>
+                      )}
                     {displayedCloudProvider === "tinfoil" && (
                       <p className="text-xs text-muted-foreground/70">
                         {t("transcription.tinfoil.transportNote")}{" "}

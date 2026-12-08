@@ -176,11 +176,20 @@ async function captureRequestScreen(): Promise<ChatImageAttachment | null> {
   if (!getSettings().voiceAgentScreenContext || !isScreenContextAllowed(usePolicyStore.getState()))
     return null;
   try {
+    const preuploadCloud = isCloudDictationAgentMode();
     const image = await Promise.race([
-      window.electronAPI?.captureScreenContext?.(),
+      preuploadCloud
+        ? window.electronAPI?.captureScreenContext?.({ preuploadCloud: true })
+        : window.electronAPI?.captureScreenContext?.(),
       delay(PRESS_CAPTURE_WAIT_MS).then(() => null),
     ]);
-    return image ? { image: image.data, mediaType: image.mediaType } : null;
+    return image
+      ? {
+          image: image.data,
+          mediaType: image.mediaType,
+          ...(image.activeWindow ? { activeWindow: image.activeWindow } : {}),
+        }
+      : null;
   } catch {
     return null;
   }
@@ -656,10 +665,9 @@ export default function AgentWindow() {
           }
           const edited =
             target.value.slice(0, target.start) + replacement + target.value.slice(target.end);
-          const fieldValue = target.field === "subject" ? edited.replace(/[\r\n]+/g, " ") : edited;
           updateApprovalDraft(
             target.key,
-            entry.draft.fields ? { fields: { [target.field]: fieldValue } } : { body: fieldValue }
+            entry.draft.fields ? { fields: { [target.field]: edited } } : { body: edited }
           );
         } else {
           const result = await window.electronAPI?.replaceSelectedText?.(
