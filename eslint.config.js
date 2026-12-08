@@ -5,6 +5,7 @@ module.exports = [
   {
     ignores: [
       "dist/**",
+      ".lars/**", // local notes and worktrees (only on lars/integration)
       "node_modules/**",
       "src/dist/**",
       "*.min.js",
